@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">KEMTIZ Droid</string>
+    <string name="accessibility_description">KEMTIZ Droid — экранное распознавание, нажатия и вставка цены. Включайте только если доверяете приложению.</string>
+</resources>
