@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Selteck license server. Python 3.10+, SQLite, Ed25519 signed licenses."""
 from __future__ import annotations
-import base64, hashlib, json, os, re, secrets, sqlite3, time
+import base64, hashlib, json, os, re, sqlite3, time
+from collections import defaultdict, deque
 from pathlib import Path
 from threading import Lock
 from flask import Flask, jsonify, request
+from waitress import serve
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
 
@@ -18,6 +20,19 @@ TOKEN_DAYS = int(os.environ.get("SELTECK_TOKEN_DAYS", "30"))
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 4096
 db_lock = Lock()
+rate_lock = Lock()
+attempts = defaultdict(deque)
+
+def limited(ip: str) -> bool:
+    now = time.time()
+    with rate_lock:
+        q = attempts[ip]
+        while q and now - q[0] > 60:
+            q.popleft()
+        if len(q) >= 12:
+            return True
+        q.append(now)
+        return False
 
 def b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
@@ -41,8 +56,10 @@ def signing_key():
     PRIVATE_KEY.write_bytes(key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption()))
-    try: os.chmod(PRIVATE_KEY, 0o600)
-    except OSError: pass
+    try:
+        os.chmod(PRIVATE_KEY, 0o600)
+    except OSError:
+        pass
     PUBLIC_KEY.write_bytes(key.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
     return key
@@ -68,8 +85,7 @@ def issue_token(kh: str, dh: str) -> str:
     now = int(time.time())
     payload = {"iss":"Selteck","sub":kh[:16],"device":dh,"iat":now,
                "exp":now + TOKEN_DAYS*86400,"offline_until":now + (TOKEN_DAYS+7)*86400}
-    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
-    message = b64(raw)
+    message = b64(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
     signature = signing_key().sign(message.encode())
     return message + "." + b64(signature)
 
@@ -84,6 +100,8 @@ def public_key():
 
 @app.post("/v1/activate")
 def activate():
+    if limited(request.remote_addr or "unknown"):
+        return jsonify({"ok":False,"error":"RATE_LIMITED"}), 429
     body = request.get_json(silent=True) or {}
     key = str(body.get("key", "")).strip().upper()
     device = str(body.get("device_id", "")).strip()
@@ -138,4 +156,4 @@ if __name__ == "__main__":
     init_db()
     signing_key()
     print(f"Selteck license server listening on 0.0.0.0:{PORT}")
-    app.run(host="0.0.0.0", port=PORT, threaded=True)
+    serve(app, host="0.0.0.0", port=PORT, threads=8)
