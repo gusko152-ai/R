@@ -2,13 +2,13 @@ plugins {
     id 'java'
     id 'idea'
     id 'eclipse'
+    id 'maven-publish'
     id 'net.minecraftforge.gradle' version '[7.0.23,8.0)'
 }
 
 version = mod_version
 group = mod_group_id
 base.archivesName = mod_id
-
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 minecraft {
@@ -24,12 +24,14 @@ minecraft {
 }
 
 repositories {
-    maven { url = 'https://maven.minecraftforge.net/' }
+    minecraft.mavenizer(it)
+    maven fg.forgeMaven
+    maven fg.minecraftLibsMaven
     mavenCentral()
 }
 
 dependencies {
-    implementation "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    implementation minecraft.dependency("net.minecraftforge:forge:${minecraft_version}-${forge_version}")
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -55,7 +57,7 @@ processResources {
     filesMatching(['META-INF/mods.toml']) { expand replaceProperties }
 }
 
-jar {
+tasks.named('jar', Jar) {
     manifest {
         attributes([
             'Specification-Title': mod_id,
