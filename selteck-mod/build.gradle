@@ -15,7 +15,7 @@ minecraft {
     mappings channel: 'official', version: minecraft_version
     runs {
         configureEach {
-            workingDirectory project.file('run')
+            workingDir.convention layout.projectDirectory.dir('run')
             mods { selteck { source sourceSets.main } }
         }
         client { }
