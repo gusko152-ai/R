@@ -23,7 +23,7 @@ public final class SelteckClient {
         event.register(OPEN_MENU);
     }
 
-    @Mod.EventBusSubscriber(modid = Selteck.MOD_ID, value = Dist.CLIENT)
+    @Mod.EventBusSubscriber(modid = Selteck.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
     public static final class ForgeEvents {
         @SubscribeEvent
         public static void clientTick(TickEvent.ClientTickEvent.Post event) {
