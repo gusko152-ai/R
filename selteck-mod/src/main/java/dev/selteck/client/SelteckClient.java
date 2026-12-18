@@ -9,12 +9,13 @@ import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.common.MinecraftForge;
 import org.lwjgl.glfw.GLFW;
 
 @Mod.EventBusSubscriber(modid = Selteck.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class SelteckClient {
-    public static KeyMapping OPEN_MENU;
+    private static KeyMapping OPEN_MENU;
+
+    private SelteckClient() {}
 
     @SubscribeEvent
     public static void registerKeys(RegisterKeyMappingsEvent event) {
@@ -23,15 +24,14 @@ public final class SelteckClient {
         event.register(OPEN_MENU);
     }
 
-    @Mod.EventBusSubscriber(modid = Selteck.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
-    public static final class ForgeEvents {
-        @SubscribeEvent
-        public static void clientTick(TickEvent.ClientTickEvent.Post event) {
-            Minecraft mc = Minecraft.getInstance();
-            if (OPEN_MENU != null && OPEN_MENU.consumeClick() && mc.player != null) {
-                mc.setScreen(new SelteckScreen());
-            }
-            SelteckBuyer.tick(mc);
+    @SubscribeEvent
+    public static void clientTick(TickEvent.ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (event == null || mc == null) return;
+
+        if (OPEN_MENU != null && OPEN_MENU.consumeClick() && mc.player != null) {
+            mc.setScreen(new SelteckScreen());
         }
+        SelteckBuyer.tick(mc);
     }
 }
