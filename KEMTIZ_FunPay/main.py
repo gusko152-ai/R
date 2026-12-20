@@ -6,15 +6,15 @@ from urllib.parse import quote
 
 import keyring
 from PySide6.QtCore import QThread, Signal, QUrl, QSettings
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QLineEdit, QTextEdit, QComboBox, QDoubleSpinBox, QMessageBox,
     QTabWidget, QTableWidget, QTableWidgetItem, QFormLayout, QDialog,
     QDialogButtonBox, QSpinBox, QHeaderView, QSplitter
 )
-from PySide6.QtWebEngineWidgets import QWebEngineView, QWebEnginePage
-from PySide6.QtWebEngineCore import QWebEngineProfile
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 
 try:
     from FunPayAPI import Account
@@ -454,6 +454,10 @@ class LotEditDialog(QDialog):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("KEMTIZ FunPay")
+    base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    icon_path = base_dir / "icon.png"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
     window = MainWindow()
     window.show()
     sys.exit(app.exec())
