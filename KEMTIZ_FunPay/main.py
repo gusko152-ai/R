@@ -165,6 +165,7 @@ class MainWindow(QMainWindow):
         self.web_profile.setPersistentStoragePath(str(web_dir))
         self.web_profile.setCachePath(str(web_dir / "cache"))
         self.web_profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+        self.web_profile.cookieStore().cookieAdded.connect(self.capture_funpay_cookie)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.products_tab(), "Каталог")
         self.tabs.addTab(self.lots_tab(), "Мои лоты")
@@ -286,7 +287,7 @@ class MainWindow(QMainWindow):
         root.addLayout(row)
         self.account_info = QLabel("Аккаунт не проверен.")
         root.addWidget(self.account_info)
-        root.addWidget(QLabel("Получение cookie: войди на funpay.com → F12 → Application/Storage → Cookies → funpay.com → golden_key."))
+        root.addWidget(QLabel("Проще: открой вкладку FunPay, войди на сайт — KEMTIZ автоматически сохранит golden_key в Windows Credential Manager. Ручная вставка cookie тоже поддерживается."))
         root.addStretch()
         return w
 
@@ -317,6 +318,20 @@ class MainWindow(QMainWindow):
         self.worker.failed.connect(self.worker_failed)
         self.worker.start()
         self.statusBar().showMessage("Запрос к FunPay выполняется…")
+
+    def capture_funpay_cookie(self, cookie):
+        try:
+            name = bytes(cookie.name()).decode("utf-8", "ignore")
+            value = bytes(cookie.value()).decode("utf-8", "ignore")
+            domain = cookie.domain().lower()
+            if name == "golden_key" and value and "funpay.com" in domain:
+                keyring.set_password(KEYRING_SERVICE, "golden_key", value)
+                self.account_cookie = value
+                if hasattr(self, "cookie"):
+                    self.cookie.setText(value)
+                self.statusBar().showMessage("Сессия FunPay сохранена локально. Нажми «Проверить и подключить».", 8000)
+        except Exception as exc:
+            self.statusBar().showMessage(f"Не удалось сохранить сессию: {exc}", 8000)
 
     def connect_account(self):
         cookie = self.cookie.text().strip()
