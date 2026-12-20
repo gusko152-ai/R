@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
     QTabWidget, QTableWidget, QTableWidgetItem, QFormLayout, QDialog,
     QDialogButtonBox, QSpinBox, QHeaderView, QSplitter
 )
-from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWebEngineWidgets import QWebEngineView, QWebEnginePage
+from PySide6.QtWebEngineCore import QWebEngineProfile
 
 try:
     from FunPayAPI import Account
@@ -158,6 +159,12 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.account_cookie = keyring.get_password(KEYRING_SERVICE, "golden_key") or ""
         self.user_agent = self.settings.value("user_agent", DEFAULT_UA)
+        self.web_profile = QWebEngineProfile("KEMTIZ-FunPay", self)
+        web_dir = APP_DIR / "web_profile"
+        web_dir.mkdir(parents=True, exist_ok=True)
+        self.web_profile.setPersistentStoragePath(str(web_dir))
+        self.web_profile.setCachePath(str(web_dir / "cache"))
+        self.web_profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.products_tab(), "Каталог")
         self.tabs.addTab(self.lots_tab(), "Мои лоты")
@@ -292,6 +299,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.search); row.addWidget(go)
         root.addLayout(row)
         self.browser = QWebEngineView()
+        self.browser.setPage(QWebEnginePage(self.web_profile, self.browser))
         self.browser.setUrl(QUrl("https://funpay.com/"))
         root.addWidget(self.browser, 1)
         return w
@@ -318,7 +326,10 @@ class MainWindow(QMainWindow):
         self.start_worker("connect")
 
     def disconnect_account(self):
-        keyring.delete_password(KEYRING_SERVICE, "golden_key")
+        try:
+            keyring.delete_password(KEYRING_SERVICE, "golden_key")
+        except keyring.errors.PasswordDeleteError:
+            pass
         self.cookie.clear()
         self.account_info.setText("Аккаунт отключён. Локальный токен удалён.")
         self.account_cookie = ""
