@@ -301,6 +301,8 @@ class MainWindow(QMainWindow):
         root.addLayout(row)
         self.browser = QWebEngineView()
         self.browser.setPage(QWebEnginePage(self.web_profile, self.browser))
+        if self.ua.text().strip() == DEFAULT_UA:
+            self.ua.setText(self.browser.page().profile().httpUserAgent())
         self.browser.setUrl(QUrl("https://funpay.com/"))
         root.addWidget(self.browser, 1)
         return w
