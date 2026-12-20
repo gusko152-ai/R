@@ -1,17 +1,29 @@
 # KEMTIZ FunPay
 
-Windows desktop starter. Features: local SQLite product catalog, template-based listing draft generator, embedded FunPay login browser with persistent local session. Payments are manual only. No card details are collected.
+Windows desktop app for managing a local digital-goods catalogue and connecting to a FunPay account.
 
-## Build locally
+## Features
+- Local product catalogue (SQLite): add, edit, delete.
+- Template-based title and description drafts.
+- Cost/sale price tracking and gross profit calculation.
+- FunPay account connection using the `golden_key` cookie.
+- Credential stored in Windows Credential Manager through `keyring`.
+- Load your own FunPay lots, open public lot pages, edit title, description, price, quantity and active state.
+- Embedded FunPay browser for manual supplier search and account actions.
 
+## Important
+FunPay does not provide a stable public seller API. The included community adapter is unofficial and may break if FunPay changes its website. Use it at your own risk and respect FunPay rules and rate limits. The app does not store your FunPay password, does not request bank-card details, and does not make T-Bank/SBP payments. Supplier purchases are manual.
+
+New lot creation is not automated in this build because FunPay's form fields depend on the selected category and can change. Create a new lot in the embedded FunPay browser; then use **My Lots** to manage it.
+
+## Build
+GitHub Actions builds a Windows x64 one-file executable. Open the repository Actions tab and download the artifact named `KEMTIZ_FunPay-Windows-x64`.
+
+Local build (Python 3.12, Windows):
 ```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\pyinstaller.exe --noconfirm --clean --windowed --name KEMTIZ_FunPay --collect-all PySide6 main.py
+python -m pip install -r requirements.txt
+git clone --depth 1 https://github.com/MorikTV/FunPayAPI.git FunPayAPI
+python -m PyInstaller --noconfirm --clean --windowed --name KEMTIZ_FunPay --collect-all PySide6 --collect-all keyring --hidden-import=FunPayAPI.account --hidden-import=FunPayAPI.types main.py
 ```
 
-Output: `dist/KEMTIZ_FunPay.exe`.
-
-Account login is performed manually in the embedded browser. Session data is stored under `%LOCALAPPDATA%\KEMTIZ_FunPay\browser_profile`. Do not share that folder. This starter does not publish listings or automate marketplace actions.
-
-The Windows build is produced by GitHub Actions.
+Data location: `%LOCALAPPDATA%\KEMTIZ_FunPay\kemtiz.db`.
