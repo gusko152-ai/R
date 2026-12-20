@@ -44,11 +44,19 @@ jobs:
         run: |
           python -m compileall -q main.py FunPayAPI
 
+      - name: Generate application icons
+        working-directory: KEMTIZ_FunPay
+        shell: pwsh
+        run: |
+          python -m pip install pillow cairosvg
+          python -c "import cairosvg; cairosvg.svg2png(url='icon.svg', write_to='icon.png', output_width=256, output_height=256)"
+          python -c "from PIL import Image; im=Image.open('icon.png').convert('RGBA'); im.save('icon.ico', format='ICO', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+
       - name: Build EXE
         working-directory: KEMTIZ_FunPay
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name KEMTIZ_FunPay --collect-all PySide6.QtWebEngineCore --collect-all PySide6.QtWebEngineWidgets --collect-all keyring --hidden-import=FunPayAPI.account --hidden-import=FunPayAPI.types main.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name KEMTIZ_FunPay --icon icon.ico --add-data "icon.png;." --collect-all PySide6.QtWebEngineCore --collect-all PySide6.QtWebEngineWidgets --collect-all keyring --hidden-import=FunPayAPI.account --hidden-import=FunPayAPI.types main.py
 
       - name: Verify executable
         shell: pwsh
