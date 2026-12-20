@@ -48,9 +48,17 @@ jobs:
         working-directory: KEMTIZ_FunPay
         shell: pwsh
         run: |
-          python -m pip install pillow cairosvg
-          python -c "import cairosvg; cairosvg.svg2png(url='icon.svg', write_to='icon.png', output_width=256, output_height=256)"
-          python -c "from PIL import Image; im=Image.open('icon.png').convert('RGBA'); im.save('icon.ico', format='ICO', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+          python -m pip install pillow
+          @'
+          from PIL import Image, ImageDraw
+          im = Image.new("RGBA", (256, 256), (10, 20, 34, 255))
+          d = ImageDraw.Draw(im)
+          d.rounded_rectangle((8, 8, 248, 248), radius=58, fill=(13, 27, 43, 255), outline=(40, 70, 91, 255), width=4)
+          d.polygon([(62, 54), (96, 54), (96, 111), (153, 54), (198, 54), (132, 119), (207, 202), (164, 202), (111, 143), (96, 158), (96, 202), (62, 202)], fill=(40, 218, 198, 255))
+          d.rounded_rectangle((172, 54, 204, 86), radius=7, fill=(69, 242, 208, 255))
+          im.save("icon.png")
+          im.save("icon.ico", format="ICO", sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
+          '@ | python -
 
       - name: Build EXE
         working-directory: KEMTIZ_FunPay
