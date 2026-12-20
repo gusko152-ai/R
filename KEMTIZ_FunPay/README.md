@@ -23,7 +23,7 @@ Local build (Python 3.12, Windows):
 ```powershell
 python -m pip install -r requirements.txt
 git clone --depth 1 https://github.com/MorikTV/FunPayAPI.git FunPayAPI
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name KEMTIZ_FunPay --collect-all PySide6 --collect-all keyring --hidden-import=FunPayAPI.account --hidden-import=FunPayAPI.types main.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name KEMTIZ_FunPay --collect-all PySide6.QtWebEngineCore --collect-all PySide6.QtWebEngineWidgets --collect-all keyring --hidden-import=FunPayAPI.account --hidden-import=FunPayAPI.types main.py
 ```
 
 Data location: `%LOCALAPPDATA%\KEMTIZ_FunPay\kemtiz.db`.
