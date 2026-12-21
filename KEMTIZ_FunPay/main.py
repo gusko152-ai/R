@@ -195,8 +195,9 @@ def _extract_form(form_html, account, subcategory):
         label = label_el.get_text(" ", strip=True).rstrip("*").strip() if label_el else name
         options = []
         if control.name == "select":
-            options = [{"value": opt.get("value", ""), "label": opt.get_text(" ", strip=True)}
-                       for opt in control.find_all("option") if opt.get("value") not in (None, "")]
+            options = [{"value": opt.get("value", ""),
+                        "label": opt.get_text(" ", strip=True) or "— Не выбрано —"}
+                       for opt in control.find_all("option") if opt.get("value") is not None]
         elif kind == "radio":
             options = []
             for radio in group.find_all("input", {"type": "radio"}):
@@ -228,6 +229,11 @@ def _categories_for(account):
             })
         result.append({"id": int(cat.id), "name": cat.name, "subcategories": subs})
     return result
+
+
+class _SafeFormat(dict):
+    def __missing__(self, key):
+        return "{" + key + "}"
 
 
 class ApiWorker(QThread):
@@ -268,6 +274,7 @@ class ApiWorker(QThread):
                 self.done.emit(self.action, {
                     "username": account.username, "id": str(account.id),
                     "currency": str(account.currency), "balance": account.total_balance,
+                    "token": self.token_override, "user_agent": self.user_agent,
                     "categories": _categories_for(account)
                 })
             elif self.action == "categories":
@@ -379,7 +386,6 @@ class ApiWorker(QThread):
                 offer.price = float(self.payload["price"])
                 offer.amount = int(self.payload["amount"]) if self.payload.get("amount_enabled") else None
                 offer.active = bool(self.payload["active"])
-                fields.min_sum = float(self.payload["min_sum"]) if self.payload.get("min_sum") else None
                 account.save_chip(fields)
                 self.done.emit(self.action, {"saved": True, "lot_id": offer_id})
             elif self.action == "lot_data":
@@ -473,6 +479,40 @@ class ApiWorker(QThread):
 
     @staticmethod
     def _generate_ai(payload):
+        facts = payload.get("facts", {})
+        context = dict(facts)
+        for plugin in payload.get("plugins", []):
+            if not plugin.get("enabled"):
+                continue
+            try:
+                if plugin.get("type") == "json" and isinstance(plugin.get("listing_template"), dict):
+                    template = plugin["listing_template"]
+                    generated = {}
+                    for key in ("short_ru", "description_ru", "short_en", "description_en"):
+                        value = template.get(key)
+                        if value is not None:
+                            generated[key] = str(value).format_map(_SafeFormat(context))
+                    if len(generated) == 4 and all(generated.values()):
+                        return generated
+                elif plugin.get("type") == "python":
+                    entry = Path(plugin.get("path", ""))
+                    if entry.is_file():
+                        spec = importlib.util.spec_from_file_location("kemtiz_listing_plugin_" + plugin["id"], entry)
+                        if spec and spec.loader:
+                            module = importlib.util.module_from_spec(spec)
+                            spec.loader.exec_module(module)
+                            callback = getattr(module, "generate_listing", None)
+                            if callable(callback):
+                                generated = callback(dict(context))
+                                if isinstance(generated, dict) and all(
+                                    str(generated.get(key, "")).strip()
+                                    for key in ("short_ru", "description_ru", "short_en", "description_en")
+                                ):
+                                    return {key: str(generated[key]) for key in
+                                            ("short_ru", "description_ru", "short_en", "description_en")}
+            except Exception:
+                continue
+
         api_key = keyring.get_password(AI_KEYRING_SERVICE, "api_key") or ""
         endpoint = payload.get("endpoint", "https://api.openai.com/v1").rstrip("/")
         model = payload.get("model", "gpt-4o-mini")
@@ -483,7 +523,7 @@ class ApiWorker(QThread):
             "times, guarantees, stock, platform permissions or included items. Return only valid JSON "
             "with keys short_ru, description_ru, short_en, description_en. Russian and English must "
             "both be complete. Organize detailed text with Description, Conditions, Rules sections. "
-            "Facts: " + json.dumps(payload.get("facts", {}), ensure_ascii=False)
+            "Facts: " + json.dumps(facts, ensure_ascii=False)
         )
         response = requests.post(
             endpoint + "/chat/completions",
@@ -579,11 +619,8 @@ class ChipEditDialog(QDialog):
         if lot["amount"] is not None:
             self.amount_enabled.setChecked(True); self.amount.setValue(int(lot["amount"]))
         self.active = QCheckBox("Активно"); self.active.setChecked(lot["active"])
-        self.min_sum = QDoubleSpinBox(); self.min_sum.setRange(0, 100000000); self.min_sum.setDecimals(2)
-        self.min_sum.setValue(float(lot["min_sum"] or 0))
         form.addRow("Цена продавца", self.price)
         form.addRow(self.amount_enabled, self.amount)
-        form.addRow("Минимальная сумма", self.min_sum)
         form.addRow(self.active)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); form.addRow(buttons)
@@ -592,8 +629,7 @@ class ChipEditDialog(QDialog):
         return {
             "lot_id": self.lot["lot_id"], "subcategory_id": self.lot["subcategory_id"],
             "price": self.price.value(), "amount_enabled": self.amount_enabled.isChecked(),
-            "amount": self.amount.value(), "active": self.active.isChecked(),
-            "min_sum": self.min_sum.value()
+            "amount": self.amount.value(), "active": self.active.isChecked()
         }
 
 
@@ -630,6 +666,10 @@ class DynamicFieldPanel(QWidget):
             elif kind == "checkbox":
                 widget = QCheckBox()
                 widget.setChecked(value == "on")
+            elif kind == "textarea":
+                widget = QTextEdit()
+                widget.setPlainText(str(value))
+                widget.setMaximumHeight(100)
             else:
                 widget = QLineEdit(str(value))
             label = definition.get("label", name)
@@ -647,6 +687,8 @@ class DynamicFieldPanel(QWidget):
                 value = widget.currentData()
             elif isinstance(widget, QCheckBox):
                 value = "on" if widget.isChecked() else ""
+            elif isinstance(widget, QTextEdit):
+                value = widget.toPlainText()
             else:
                 value = widget.text()
             if definition.get("required") and not str(value).strip():
@@ -813,7 +855,11 @@ class PublishTab(QWidget):
             self.quantity_enabled.setVisible(supports_amount)
             self.quantity.setVisible(supports_amount)
             self.quantity_enabled.setChecked(supports_amount)
+            if not supports_amount:
+                self.quantity_enabled.setChecked(False)
             self.auto_delivery.setVisible(supports_auto)
+            if not supports_auto:
+                self.auto_delivery.setChecked(False)
             self.secrets_box.setVisible(supports_auto and self.auto_delivery.isChecked())
         self.calculate()
 
@@ -844,13 +890,18 @@ class PublishTab(QWidget):
                                 ". Итоговые цены зависят от платёжного метода.")
 
     def generate_text(self):
+        try:
+            dynamic_fields = self.dynamic_panel.values()
+        except Exception:
+            dynamic_fields = {}
         facts = {
             "game": self.category.currentText(), "category": self.subcategory.currentText(),
             "short_description": self.title_ru.text(), "details": self.desc_ru.toPlainText(),
-            "payment_message": self.msg_ru.toPlainText()
+            "payment_message": self.msg_ru.toPlainText(), "category_attributes": dynamic_fields
         }
         self.owner.start_api("ai_generate", {
             "facts": facts,
+            "plugins": [dict(x) for x in self.owner.plugin_cache if x.get("enabled")],
             "endpoint": self.owner.ai_endpoint.text().strip() or "https://api.openai.com/v1",
             "model": self.owner.ai_model.text().strip() or "gpt-4o-mini"
         })
@@ -1185,10 +1236,11 @@ class MainWindow(QMainWindow):
         w = QWidget(); root = QVBoxLayout(w)
         bar = QHBoxLayout()
         install = QPushButton("Установить плагин (.zip / .json / .py)"); install.clicked.connect(self.install_plugin)
+        edit = QPushButton("Изменить выбранный"); edit.clicked.connect(self.open_selected_plugin)
         toggle = QPushButton("Включить / выключить"); toggle.clicked.connect(self.toggle_plugin)
         remove = QPushButton("Удалить"); remove.clicked.connect(self.remove_plugin)
         folder = QPushButton("Открыть папку плагинов"); folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(PLUGIN_DIR))))
-        for btn in (install, toggle, remove, folder):
+        for btn in (install, edit, toggle, remove, folder):
             bar.addWidget(btn)
         root.addLayout(bar)
         self.plugins_table = QTableWidget(0, 5)
@@ -1335,14 +1387,14 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Готово: " + action, 5000)
         if action == "connect":
             key = str(data["id"])
-            keyring.set_password(KEYRING_SERVICE, key, getattr(self, "_pending_token", ""))
+            keyring.set_password(KEYRING_SERVICE, key, data.get("token") or "")
             with db_connect() as con:
                 con.execute("INSERT INTO accounts(account_key,username,fp_id,currency) VALUES(?,?,?,?) "
                             "ON CONFLICT(account_key) DO UPDATE SET username=excluded.username,currency=excluded.currency",
                             (key, data["username"], key, data["currency"]))
             self.current_account_key = key
             set_setting("active_account", key)
-            self.user_agent = getattr(self, "_pending_ua", DEFAULT_UA)
+            self.user_agent = data.get("user_agent") or DEFAULT_UA
             self.settings.setValue("user_agent", self.user_agent)
             self.load_accounts()
             self.publish_tab.set_categories(data.get("categories", []))
@@ -1654,7 +1706,9 @@ class MainWindow(QMainWindow):
                     "version": manifest.get("version", "1.0"),
                     "type": "json" if manifest.get("rules") is not None else "python",
                     "path": str(folder / manifest.get("entrypoint", "plugin.py")),
+                    "manifest_path": str(manifest_path),
                     "rules": manifest.get("rules", []),
+                    "listing_template": manifest.get("listing_template"),
                     "enabled": bool(saved.get(pid, {}).get("enabled", 0))
                 }
             else:
@@ -1663,7 +1717,9 @@ class MainWindow(QMainWindow):
                     continue
                 pid = safe_plugin_id(folder.name)
                 item = {"id": pid, "name": folder.name, "version": "1.0",
-                        "type": "python", "path": str(py_file), "rules": [],
+                        "type": "python", "path": str(py_file),
+                        "manifest_path": str(manifest_path), "rules": [],
+                        "listing_template": None,
                         "enabled": bool(saved.get(pid, {}).get("enabled", 0))}
             self.plugin_cache.append(item)
         self.plugins_table.setRowCount(len(self.plugin_cache))
@@ -1713,6 +1769,17 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Плагины", "Плагин установлен. Включи его, чтобы использовать в автоматизации.")
         except Exception as exc:
             QMessageBox.critical(self, "Не удалось установить плагин", str(exc))
+
+    def open_selected_plugin(self):
+        item = self.selected_plugin()
+        if not item:
+            QMessageBox.information(self, "Выбери плагин", "Сначала выбери плагин.")
+            return
+        target = item.get("manifest_path") if item.get("type") == "json" else item.get("path")
+        if not target or not Path(target).exists():
+            QMessageBox.warning(self, "Файл не найден", "Файл плагина не найден. Переустанови плагин.")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def selected_plugin(self):
         row = self.plugins_table.currentRow()
