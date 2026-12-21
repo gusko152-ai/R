@@ -9,7 +9,6 @@ import faulthandler
 import re
 import shutil
 import sqlite3
-import sys
 import time
 import traceback
 import zipfile
