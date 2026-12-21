@@ -1,29 +1,66 @@
 # KEMTIZ FunPay
 
-Windows desktop app for managing a local digital-goods catalogue and connecting to a FunPay account.
+Windows-приложение для работы с аккаунтами FunPay, лотами, сообщениями и статистикой продаж.
 
-## Features
-- Local product catalogue (SQLite): add, edit, delete.
-- Template-based title and description drafts.
-- Cost/sale price tracking and gross profit calculation.
-- FunPay account connection using the `golden_key` cookie.
-- Credential stored in Windows Credential Manager through `keyring`.
-- Load your own FunPay lots, open public lot pages, edit title, description, price, quantity and active state.
-- Embedded FunPay browser for manual supplier search and account actions.
+## Разделы
 
-## Important
-FunPay does not provide a stable public seller API. The included community adapter is unofficial and may break if FunPay changes its website. Use it at your own risk and respect FunPay rules and rate limits. The app does not store your FunPay password, does not request bank-card details, and does not make T-Bank/SBP payments. Supplier purchases are manual.
+- **Активные лоты** — список предложений, сгруппированный по категории и подкатегории; редактирование, удаление и открытие публичной страницы двойным щелчком.
+- **Аккаунт** — подключение нескольких аккаунтов. Каждый \`golden_key\` сохраняется отдельно в Windows Credential Manager.
+- **Плагины** — установка JSON-правил и Python-плагинов из \`.json\`, \`.py\` или \`.zip\`.
+- **Настройки** — светлая/тёмная тема, AI endpoint, модель, API-ключ и интервал опроса.
+- **Выставить лот** — категории и подкатегории загружаются из FunPay для выбранного аккаунта. Для обычных лотов поля серверов, типа предложения, наличия данных и другие параметры берутся из HTML-формы конкретной подкатегории; RU/EN-краткое и подробное описание заполняются отдельно. Можно добавить изображения, сообщение после оплаты, количество и секреты для автоматической выдачи.
+- **Финансы** — баланс/доступный баланс, продажи за выбранный период, выручка, известная себестоимость, расчётная прибыль и самый продаваемый товар.
+- **Автоматизация** — ответы JSON/Python-плагинов, фиксированный ответ на входящие сообщения, сообщение после нового заказа и AI-ответы.
 
-New lot creation is not automated in this build because FunPay's form fields depend on the selected category and can change. Create a new lot in the embedded FunPay browser; then use **My Lots** to manage it.
+## Создание лота и комиссия
 
-## Build
-GitHub Actions builds a Windows x64 one-file executable. Open the repository Actions tab and download the artifact named `KEMTIZ_FunPay-Windows-x64`.
+KEMTIZ не использует единый жёстко заданный процент комиссии. Для выбранной подкатегории и цены вызывается расчёт FunPay \`Account.calc()\`, после чего показываются возвращённые FunPay способы оплаты и цены для покупателя.
 
-Local build (Python 3.12, Windows):
-```powershell
+Форма создания обычного лота получается с FunPay для выбранной подкатегории (\`lots/offerEdit?node=...\`) и передаётся обратно через адаптер. Поэтому набор дополнительных полей зависит от категории и может меняться на стороне FunPay. Перед первой массовой публикацией проверь один тестовый лот вручную.
+
+Для категорий валюты/«чипсов» используется отдельная структура \`ChipFields\`. В списке валютных предложений команда «Удалить» снимает предложение с публикации, а не физически стирает слот из структуры FunPay.
+
+## ИИ
+
+AI-описание RU/EN и автоматические AI-ответы требуют собственного API-ключа совместимого с OpenAI Chat Completions провайдера и оплаченного доступа к нему. По умолчанию указан endpoint \`https://api.openai.com/v1\` и модель \`gpt-4o-mini\`; их можно изменить в настройках. Ключ хранится в Windows Credential Manager, не в SQLite.
+
+ИИ формирует черновики только по введённым фактам. Перед публикацией проверяй корректность описания, условия и правила.
+
+## Плагины и безопасность
+
+- JSON-плагин — декларативные \`rules\` для сообщений и \`order_rules\` для новых заказов.
+- Python-плагин — модуль с функциями \`on_message(message, context)\` и/или \`on_order(order, context)\`.
+- Образец находится в \`plugin_template.py\`.
+
+**Важно:** Python-плагин запускается с правами текущего пользователя Windows. KEMTIZ не является песочницей и не может ограничить произвольный код плагина. Устанавливай только плагины из доверенных источников. Автоматизация отправляет реальные сообщения покупателям — сначала тестируй её на своём тестовом чате.
+
+## Ограничения, о которых нужно знать
+
+- Используется неофициальная библиотека \`FunPayAPI\`. У FunPay нет стабильного публичного API для продавцов; изменения сайта могут нарушить отдельные функции. Соблюдай правила FunPay и не превышай разумную частоту запросов.
+- Передача пароля FunPay не нужна. Приложению нужен \`golden_key\`, который эквивалентен ключу доступа к сессии. Не публикуй его и не отправляй третьим лицам.
+- KEMTIZ не покупает товары у поставщиков, не проводит банковские платежи и не запрашивает данные банковских карт.
+- Автоматический подъём лотов не включён.
+- История выводов средств не реализована: адаптер предоставляет методы просмотра баланса и инициирования вывода, но не предоставляет готовой истории уже совершённых выводов. В интерфейсе это обозначено отдельно.
+- История продаж синхронизируется ограниченными порциями; проверяй диапазон и полноту данных на своём аккаунте.
+- Прибыль показывается только там, где известная закупочная цена сопоставлена с товаром. Неизвестная себестоимость не считается нулевой.
+- Проверка сборки не равна проверке на живом аккаунте. Фактическое создание/редактирование лота, расчёт методов оплаты, валютные категории, автоматическую выдачу и отправку сообщений нужно отдельно проверить на тестовом аккаунте FunPay.
+
+## Локальные данные
+
+База данных: \`%LOCALAPPDATA%\\KEMTIZ_FunPay\\kemtiz.db\`  
+Папка плагинов: \`%LOCALAPPDATA%\\KEMTIZ_FunPay\\plugins\`  
+Секреты \`golden_key\` и AI API key: Windows Credential Manager.
+
+## Сборка Windows EXE
+
+Требуется Python 3.12 x64.
+
+\`\`\`powershell
 python -m pip install -r requirements.txt
 git clone --depth 1 https://github.com/MorikTV/FunPayAPI.git FunPayAPI
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name KEMTIZ_FunPay --collect-all PySide6.QtWebEngineCore --collect-all PySide6.QtWebEngineWidgets --collect-all keyring --hidden-import=FunPayAPI.account --hidden-import=FunPayAPI.types main.py
-```
+python -m compileall -q main.py FunPayAPI tests
+python -m unittest discover -s tests -v
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name KEMTIZ_FunPay --icon icon.ico --add-data "icon.png;." --collect-submodules FunPayAPI --collect-all PySide6.QtWebEngineCore --collect-all PySide6.QtWebEngineWidgets --collect-all keyring main.py
+\`\`\`
 
-Data location: `%LOCALAPPDATA%\KEMTIZ_FunPay\kemtiz.db`.
+GitHub Actions автоматически собирает \`KEMTIZ_FunPay-Windows-x64\` при изменении файлов приложения.
