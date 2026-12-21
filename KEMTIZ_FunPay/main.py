@@ -457,9 +457,10 @@ class ApiWorker(QThread):
                         "amount": int(sale.amount or 1), "revenue": float(sale.price or 0),
                         "status": str(sale.status)
                     })
+                currency_code = account.currency.code if getattr(account.currency, "code", None) else ""
                 balance = {
                     "total": float(account.total_balance or 0), "available": None,
-                    "currency": str(account.currency)
+                    "currency": currency_code.upper() if currency_code else str(account.currency)
                 }
                 try:
                     profile = account.get_user(account.id)
@@ -467,7 +468,12 @@ class ApiWorker(QThread):
                                        if x.subcategory and getattr(x.subcategory, "is_common", False)), None)
                     if normal_lot:
                         b = account.get_balance(int(normal_lot.id))
-                        balance = {"total": b.total_rub, "available": b.available_rub, "currency": "RUB"}
+                        if currency_code:
+                            balance = {
+                                "total": getattr(b, "total_" + currency_code),
+                                "available": getattr(b, "available_" + currency_code),
+                                "currency": currency_code.upper()
+                            }
                 except Exception:
                     pass
                 self.done.emit(self.action, {"sales": sale_rows, "balance": balance,
@@ -1609,7 +1615,7 @@ class MainWindow(QMainWindow):
 
     def _show_balance(self):
         b = self.finance_balance or {}
-        currency = "₽" if b.get("currency") == "RUB" else (b.get("currency") or "")
+        currency = {"RUB": "₽", "USD": "$", "EUR": "€"}.get(b.get("currency"), b.get("currency") or "")
         self.fin_total.setText(money(b.get("total"), currency))
         self.fin_available.setText(money(b.get("available"), currency))
         if b.get("total") is not None and b.get("available") is not None:
@@ -1704,10 +1710,12 @@ class MainWindow(QMainWindow):
                 item = {
                     "id": pid, "name": manifest.get("name", folder.name),
                     "version": manifest.get("version", "1.0"),
-                    "type": "json" if manifest.get("rules") is not None else "python",
+                    "type": "json" if any(manifest.get(key) is not None for key in
+                                          ("rules", "order_rules", "listing_template")) else "python",
                     "path": str(folder / manifest.get("entrypoint", "plugin.py")),
                     "manifest_path": str(manifest_path),
                     "rules": manifest.get("rules", []),
+                    "order_rules": manifest.get("order_rules", []),
                     "listing_template": manifest.get("listing_template"),
                     "enabled": bool(saved.get(pid, {}).get("enabled", 0))
                 }
