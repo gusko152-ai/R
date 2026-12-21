@@ -1,0 +1,30 @@
+{
+  "id": "faq_and_listing",
+  "name": "FAQ and listing template",
+  "version": "1.0.0",
+  "rules": [
+    {
+      "pattern": "/buy",
+      "match": "equals",
+      "reply": "Перед оплатой внимательно проверьте описание, регион и условия товара."
+    },
+    {
+      "pattern": "/help",
+      "match": "equals",
+      "reply": "Напишите, пожалуйста, какой именно вопрос возник. Если нужен ручной ответ, дождитесь продавца."
+    }
+  ],
+  "order_rules": [
+    {
+      "pattern": "Robux",
+      "match": "contains",
+      "reply": "Спасибо за заказ #{order_id}! Пожалуйста, следуйте инструкции в заказе."
+    }
+  ],
+  "listing_template": {
+    "short_ru": "{game} — {category}",
+    "description_ru": "Описание\n{details}\n\nУсловия\nПроверьте параметры товара перед оплатой.\n\nПравила\nНе передавайте пароли и платёжные данные.",
+    "short_en": "{game} — {category}",
+    "description_en": "Description\n{details}\n\nConditions\nCheck the item details before payment.\n\nRules\nNever share passwords or payment details."
+  }
+}
