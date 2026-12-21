@@ -239,7 +239,15 @@ def _extract_form(form_html, account, subcategory):
     return values, dynamic, {
         "supports_amount": "amount" in values,
         "supports_auto_delivery": "auto_delivery" in values,
-        "supports_active": "active" in values
+        "supports_active": "active" in values,
+        "supports_title_ru": "fields[summary][ru]" in values,
+        "supports_title_en": "fields[summary][en]" in values,
+        "supports_description_ru": "fields[desc][ru]" in values,
+        "supports_description_en": "fields[desc][en]" in values,
+        "supports_text": any(name in values for name in (
+            "fields[summary][ru]", "fields[summary][en]",
+            "fields[desc][ru]", "fields[desc][en]"
+        ))
     }
 
 
@@ -365,12 +373,18 @@ class ApiWorker(QThread):
                     response = account.method("get", f"lots/offerEdit?node={sub_id}", {}, {}, raise_not_200=True)
                     raw, _dynamic, _support = _extract_form(response.content.decode("utf-8", "replace"), account, sub)
                     lot_fields = LotFields(0, raw, sub, account.currency)
-                    lot_fields.title_ru = self.payload["title_ru"].strip()
-                    lot_fields.title_en = self.payload["title_en"].strip()
-                    lot_fields.description_ru = self.payload["description_ru"].strip()
-                    lot_fields.description_en = self.payload["description_en"].strip()
-                    lot_fields.payment_msg_ru = self.payload.get("payment_msg_ru", "")
-                    lot_fields.payment_msg_en = self.payload.get("payment_msg_en", "")
+                    if "fields[summary][ru]" in raw:
+                        lot_fields.title_ru = self.payload.get("title_ru", "").strip()
+                    if "fields[summary][en]" in raw:
+                        lot_fields.title_en = self.payload.get("title_en", "").strip()
+                    if "fields[desc][ru]" in raw:
+                        lot_fields.description_ru = self.payload.get("description_ru", "").strip()
+                    if "fields[desc][en]" in raw:
+                        lot_fields.description_en = self.payload.get("description_en", "").strip()
+                    if "fields[payment_msg][ru]" in raw:
+                        lot_fields.payment_msg_ru = self.payload.get("payment_msg_ru", "")
+                    if "fields[payment_msg][en]" in raw:
+                        lot_fields.payment_msg_en = self.payload.get("payment_msg_en", "")
                     lot_fields.price = price
                     lot_fields.active = bool(self.payload.get("active", True))
                     if "amount" in raw:
@@ -738,6 +752,7 @@ class PublishTab(QWidget):
         self.categories = []
         self.dynamic_values = {}
         self.image_paths = []
+        self.form_support = {}
         root = QVBoxLayout(self)
         top = QHBoxLayout()
         self.category = QComboBox()
@@ -882,6 +897,11 @@ class PublishTab(QWidget):
         if data.get("kind") == "common":
             self.dynamic_panel.set_definitions(data.get("dynamic", []))
             support = data.get("support", {})
+            self.form_support = dict(support)
+            supports_text = bool(support.get("supports_text"))
+            self.lang_tabs.setVisible(supports_text)
+            self.lang_tabs.setTabText(0, "По-русски")
+            self.lang_tabs.setTabText(1, "По-английски")
             supports_amount = bool(support.get("supports_amount"))
             supports_auto = bool(support.get("supports_auto_delivery"))
             self.quantity_enabled.setVisible(supports_amount)
@@ -911,21 +931,25 @@ class PublishTab(QWidget):
         })
 
     def show_calculation(self, data):
-        methods = data.get("methods", [])
-        self.payment_table.setRowCount(len(methods))
-        for i, method in enumerate(methods):
-            self.payment_table.setItem(i, 0, QTableWidgetItem(method["name"]))
-            self.payment_table.setItem(i, 1, QTableWidgetItem(money(method["price"], method["currency"])))
-        pct = data.get("commission_percent")
-        pct_text = f"{pct:.2f}%" if pct is not None else "не определена"
-        self.commission.setText("Комиссия/разница по расчёту FunPay: " + pct_text +
-                                ". Итоговые цены зависят от платёжного метода.")
+        # User-provided observed FunPay ratio: 100 RUB seller price -> 122 RUB buyer price.
+        seller_price = float(self.price.value())
+        buyer_price = round(seller_price * 1.22, 2)
+        self.payment_table.setRowCount(1)
+        self.payment_table.setItem(0, 0, QTableWidgetItem("Цена для покупателя (единый расчёт)"))
+        self.payment_table.setItem(0, 1, QTableWidgetItem(money(buyer_price)))
+        self.commission.setText(
+            "Надбавка к цене продавца: 22%. Например, 100 ₽ продавцу → 122 ₽ покупателю. "
+            "Это +22% к цене продавца; доля надбавки в цене покупателя — 18,03%."
+        )
 
     def generate_text(self):
         try:
             dynamic_fields = self.dynamic_panel.values()
         except Exception:
             dynamic_fields = {}
+        if not self.form_support.get("supports_text", True):
+            QMessageBox.information(self, "ИИ", "В выбранной категории FunPay нет полей описания. Заполни только обязательные параметры категории.")
+            return
         facts = {
             "game": self.category.currentText(), "category": self.subcategory.currentText(),
             "short_description": self.title_ru.text(), "details": self.desc_ru.toPlainText(),
@@ -958,11 +982,18 @@ class PublishTab(QWidget):
                     "description_en": self.desc_en.toPlainText().strip(),
                     "payment_msg_ru": self.msg_ru.toPlainText(),
                     "payment_msg_en": self.msg_en.toPlainText(),
-                    "dynamic_values": self.dynamic_panel.values()
+                    "dynamic_values": self.dynamic_panel.values(),
+                    "form_support": dict(self.form_support)
                 })
-                required = ["title_ru", "title_en", "description_ru", "description_en"]
+                required = []
+                for key, field in (
+                    ("title_ru", "supports_title_ru"), ("title_en", "supports_title_en"),
+                    ("description_ru", "supports_description_ru"), ("description_en", "supports_description_en")
+                ):
+                    if self.form_support.get(field):
+                        required.append(key)
                 if any(not payload[k] for k in required):
-                    raise ValueError("Заполни краткое и подробное описание на русском и английском.")
+                    raise ValueError("Заполни только те языковые поля, которые требует выбранная категория FunPay.")
             if payload["price"] <= 0:
                 raise ValueError("Цена должна быть больше нуля.")
             if payload["auto_delivery"] and not payload["secrets"]:
