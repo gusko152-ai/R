@@ -3,15 +3,45 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 TEST_DATA = Path(tempfile.mkdtemp(prefix="kemtiz-tests-"))
 os.environ["LOCALAPPDATA"] = str(TEST_DATA)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import main
+from PySide6.QtWidgets import QApplication
 
 
 class KemtizSmokeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication(["KEMTIZ-FunPay-Smoke"])
+
+    def test_account_tab_opens_and_lists_connected_account(self):
+        with main.db_connect() as con:
+            con.execute(
+                "INSERT OR REPLACE INTO accounts(account_key,username,fp_id,currency) VALUES(?,?,?,?)",
+                ("test-account-123", "TestSeller", "123", "₽")
+            )
+        with patch.object(main.keyring, "get_password", return_value=None):
+            window = main.MainWindow()
+        try:
+            self.assertEqual(window.accounts_list.count(), 1)
+            item = window.accounts_list.item(0)
+            self.assertIn("TestSeller", item.text())
+            window.accounts_list.setCurrentItem(item)
+            self.assertEqual(window.selected_account_key(), "test-account-123")
+            window.tabs.setCurrentIndex(1)
+            self.app.processEvents()
+            self.assertEqual(window.tabs.currentIndex(), 1)
+            self.assertIs(window.tabs.currentWidget(), window.accounts_list.parentWidget())
+        finally:
+            window.close()
+            self.app.processEvents()
+
     def test_money_format(self):
         self.assertEqual(main.money(1234.5), "1 234,50 ₽")
 
