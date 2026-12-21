@@ -42,7 +42,8 @@ jobs:
         working-directory: KEMTIZ_FunPay
         shell: pwsh
         run: |
-          python -m compileall -q main.py FunPayAPI
+          python -m compileall -q main.py FunPayAPI tests
+          python -m unittest discover -s tests -v
 
       - name: Generate application icons
         working-directory: KEMTIZ_FunPay
@@ -64,13 +65,16 @@ jobs:
         working-directory: KEMTIZ_FunPay
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name KEMTIZ_FunPay --icon icon.ico --add-data "icon.png;." --collect-all PySide6.QtWebEngineCore --collect-all PySide6.QtWebEngineWidgets --collect-all keyring --hidden-import=FunPayAPI.account --hidden-import=FunPayAPI.types main.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name KEMTIZ_FunPay --icon icon.ico --add-data "icon.png;." --collect-all PySide6.QtWebEngineCore --collect-all PySide6.QtWebEngineWidgets --collect-all keyring --collect-submodules FunPayAPI main.py
 
       - name: Verify executable
         shell: pwsh
         run: |
           if (!(Test-Path 'KEMTIZ_FunPay/dist/KEMTIZ_FunPay.exe')) { throw 'EXE was not created' }
-          Get-Item 'KEMTIZ_FunPay/dist/KEMTIZ_FunPay.exe' | Format-List FullName,Length
+          $exe = Get-Item 'KEMTIZ_FunPay/dist/KEMTIZ_FunPay.exe'
+          if ($exe.Length -lt 50000000) { throw "EXE file is unexpectedly small: $($exe.Length) bytes" }
+          Get-FileHash $exe.FullName -Algorithm SHA256 | Format-List
+          $exe | Format-List FullName,Length
 
       - name: Upload EXE
         uses: actions/upload-artifact@v4
