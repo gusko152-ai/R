@@ -197,13 +197,23 @@ def _extract_form(form_html, account, subcategory):
         if control.name == "select":
             options = [{"value": opt.get("value", ""), "label": opt.get_text(" ", strip=True)}
                        for opt in control.find_all("option") if opt.get("value") not in (None, "")]
+        elif kind == "radio":
+            options = []
+            for radio in group.find_all("input", {"type": "radio"}):
+                radio_label = group.find("label", attrs={"for": radio.get("id")}) if radio.get("id") else None
+                options.append({"value": radio.get("value", ""),
+                                "label": radio_label.get_text(" ", strip=True) if radio_label else radio.get("value", "")})
         required = ("required" in group.get("class", []) or control.has_attr("required")
                     or bool(label_el and (label_el.find("span", class_="text-danger") or "*" in label_el.get_text())))
         dynamic.append({
             "name": name, "label": label or name, "kind": kind,
             "value": values.get(name, ""), "options": options, "required": bool(required)
         })
-    return values, dynamic
+    return values, dynamic, {
+        "supports_amount": "amount" in values,
+        "supports_auto_delivery": "auto_delivery" in values,
+        "supports_active": "active" in values
+    }
 
 
 def _categories_for(account):
@@ -285,8 +295,8 @@ class ApiWorker(QThread):
                 if not sub:
                     raise RuntimeError("Подкатегория больше не найдена. Обнови список категорий.")
                 response = account.method("get", f"lots/offerEdit?node={sub.id}", {}, {}, raise_not_200=True)
-                values, dynamic = _extract_form(response.content.decode("utf-8", "replace"), account, sub)
-                self.done.emit(self.action, {"fields": values, "dynamic": dynamic, "kind": "common"})
+                values, dynamic, support = _extract_form(response.content.decode("utf-8", "replace"), account, sub)
+                self.done.emit(self.action, {"fields": values, "dynamic": dynamic, "support": support, "kind": "common"})
             elif self.action == "calc":
                 sub_type = SubCategoryTypes.CURRENCY if self.payload.get("type") == "currency" else SubCategoryTypes.COMMON
                 result = account.calc(
@@ -320,7 +330,7 @@ class ApiWorker(QThread):
                     from FunPayAPI.types import Currency
                     sub = account.get_subcategory(SubCategoryTypes.COMMON, sub_id)
                     response = account.method("get", f"lots/offerEdit?node={sub_id}", {}, {}, raise_not_200=True)
-                    raw, _dynamic = _extract_form(response.content.decode("utf-8", "replace"), account, sub)
+                    raw, _dynamic, _support = _extract_form(response.content.decode("utf-8", "replace"), account, sub)
                     lot_fields = LotFields(0, raw, sub, account.currency)
                     lot_fields.title_ru = self.payload["title_ru"].strip()
                     lot_fields.title_en = self.payload["title_en"].strip()
@@ -416,7 +426,7 @@ class ApiWorker(QThread):
                 next_id = None
                 sales = []
                 for page in range(20):
-                    next_id, batch, _locale, _subcategories = account.get_sales(start_from=next_id)
+                    next_id, batch, _locale, _subcategories = account.get_sales(start_from=next_id, include_refunded=False)
                     sales.extend(batch)
                     if not next_id or not batch:
                         break
@@ -610,7 +620,7 @@ class DynamicFieldPanel(QWidget):
             name = definition["name"]
             kind = definition.get("kind", "text")
             value = definition.get("value", "")
-            if kind == "select" and definition.get("options"):
+            if kind in ("select", "radio") and definition.get("options"):
                 widget = QComboBox()
                 for option in definition["options"]:
                     widget.addItem(option["label"], option["value"])
@@ -782,6 +792,9 @@ class PublishTab(QWidget):
         if sub["type"] == "currency":
             self.currency_hint.setText("Категория валюты/чипсов: используются специальные поля FunPay. Автоматическая выдача для этого типа формы отключена.")
             self.dynamic_box.setVisible(False)
+            self.quantity_enabled.setVisible(True)
+            self.quantity.setVisible(True)
+            self.quantity_enabled.setChecked(True)
             self.auto_delivery.setVisible(False)
             self.secrets_box.setVisible(False)
         else:
@@ -794,6 +807,14 @@ class PublishTab(QWidget):
     def set_dynamic_form(self, data):
         if data.get("kind") == "common":
             self.dynamic_panel.set_definitions(data.get("dynamic", []))
+            support = data.get("support", {})
+            supports_amount = bool(support.get("supports_amount"))
+            supports_auto = bool(support.get("supports_auto_delivery"))
+            self.quantity_enabled.setVisible(supports_amount)
+            self.quantity.setVisible(supports_amount)
+            self.quantity_enabled.setChecked(supports_amount)
+            self.auto_delivery.setVisible(supports_auto)
+            self.secrets_box.setVisible(supports_auto and self.auto_delivery.isChecked())
         self.calculate()
 
     def choose_images(self):
@@ -1152,7 +1173,7 @@ class MainWindow(QMainWindow):
             bar.addWidget(btn)
         root.addLayout(bar)
         self.accounts_table = QTableWidget(0, 4)
-        self.accounts_table.setHorizontalHeaderLabels(["Никнейм", "ID FunPay", "Валюта", "Ключ"])
+        self.accounts_table.setHorizontalHeaderLabels(["Никнейм", "ID FunPay", "Валюта", "Состояние"])
         self.accounts_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.accounts_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.accounts_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -1394,10 +1415,11 @@ class MainWindow(QMainWindow):
         self.account_selector.clear()
         self.accounts_table.setRowCount(len(rows))
         for i, row in enumerate(rows):
-            active = "Активен" if row["account_key"] == self.current_account_key else ""
+            active = "Активен" if row["account_key"] == self.current_account_key else "Подключён"
             self.account_selector.addItem(row["username"] + " (ID " + row["fp_id"] + ")", row["account_key"])
             for j, value in enumerate([row["username"], row["fp_id"], row["currency"], active]):
                 self.accounts_table.setItem(i, j, QTableWidgetItem(str(value)))
+            self.accounts_table.item(i, 0).setData(Qt.ItemDataRole.UserRole, row["account_key"])
         idx = self.account_selector.findData(self.current_account_key)
         if idx >= 0:
             self.account_selector.setCurrentIndex(idx)
@@ -1418,8 +1440,8 @@ class MainWindow(QMainWindow):
         row = self.accounts_table.currentRow()
         if row < 0:
             return self.current_account_key
-        selector_row = row
-        return self.account_selector.itemData(selector_row) if selector_row < self.account_selector.count() else self.current_account_key
+        item = self.accounts_table.item(row, 0)
+        return item.data(Qt.ItemDataRole.UserRole) if item else self.current_account_key
 
     def add_account(self):
         dlg = AddAccountDialog(self)
