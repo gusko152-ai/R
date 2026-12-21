@@ -341,8 +341,37 @@ class ApiWorker(QThread):
                         image_ids.append(account.upload_image(image_path, type_="offer"))
                     if image_ids:
                         lot_fields.images = image_ids
+                    if lot_fields.auto_delivery is not None and lot_fields.auto_delivery:
+                        lot_fields.secrets = [str(x).strip() for x in self.payload.get("secrets", []) if str(x).strip()]
+                        if not lot_fields.secrets:
+                            raise ValueError("Для автоматической выдачи добавь хотя бы один код или секрет, по одному на строку.")
                     account.save_lot(lot_fields)
                 self.done.emit(self.action, {"saved": True, "message": "Запрос сохранения отправлен FunPay."})
+            elif self.action == "chip_data":
+                subcategory_id = int(self.payload["subcategory_id"])
+                offer_id = str(self.payload["lot_id"])
+                fields = account.get_chip_fields(subcategory_id)
+                offer = fields.chip_offers.get(offer_id)
+                if offer is None:
+                    raise RuntimeError("Валютное предложение не найдено. Обнови список лотов.")
+                self.done.emit(self.action, {
+                    "lot_id": offer_id, "subcategory_id": subcategory_id,
+                    "price": float(offer.price or 0), "amount": offer.amount,
+                    "active": bool(offer.active), "min_sum": fields.min_sum
+                })
+            elif self.action == "edit_chip":
+                subcategory_id = int(self.payload["subcategory_id"])
+                offer_id = str(self.payload["lot_id"])
+                fields = account.get_chip_fields(subcategory_id)
+                offer = fields.chip_offers.get(offer_id)
+                if offer is None:
+                    raise RuntimeError("Валютное предложение не найдено. Обнови список лотов.")
+                offer.price = float(self.payload["price"])
+                offer.amount = int(self.payload["amount"]) if self.payload.get("amount_enabled") else None
+                offer.active = bool(self.payload["active"])
+                fields.min_sum = float(self.payload["min_sum"]) if self.payload.get("min_sum") else None
+                account.save_chip(fields)
+                self.done.emit(self.action, {"saved": True, "lot_id": offer_id})
             elif self.action == "lot_data":
                 fields = account.get_lot_fields(int(self.payload["lot_id"]))
                 self.done.emit(self.action, {
@@ -368,8 +397,21 @@ class ApiWorker(QThread):
                 account.save_lot(fields)
                 self.done.emit(self.action, {"saved": True, "lot_id": self.payload["lot_id"]})
             elif self.action == "delete_lot":
-                account.delete_lot(int(self.payload["lot_id"]))
-                self.done.emit(self.action, {"deleted": True, "lot_id": self.payload["lot_id"]})
+                if self.payload.get("type") == "currency":
+                    offer_id = str(self.payload["lot_id"])
+                    parts = offer_id.split("-")
+                    if len(parts) < 4:
+                        raise RuntimeError("Не удалось определить ID валютного предложения.")
+                    fields = account.get_chip_fields(int(parts[2]))
+                    offer = fields.chip_offers.get(offer_id)
+                    if offer is None:
+                        raise RuntimeError("Валютное предложение не найдено.")
+                    offer.active = False
+                    account.save_chip(fields)
+                    self.done.emit(self.action, {"deleted": True, "deactivated": True, "lot_id": offer_id})
+                else:
+                    account.delete_lot(int(self.payload["lot_id"]))
+                    self.done.emit(self.action, {"deleted": True, "lot_id": self.payload["lot_id"]})
             elif self.action == "finances":
                 next_id = None
                 sales = []
@@ -515,6 +557,36 @@ class LotEditDialog(QDialog):
         }
 
 
+class ChipEditDialog(QDialog):
+    def __init__(self, lot):
+        super().__init__()
+        self.lot = lot
+        self.setWindowTitle("Редактирование валютного предложения")
+        form = QFormLayout(self)
+        self.price = QDoubleSpinBox(); self.price.setRange(0.01, 100000000); self.price.setDecimals(2); self.price.setValue(lot["price"])
+        self.amount_enabled = QCheckBox("Указать количество")
+        self.amount = QSpinBox(); self.amount.setRange(0, 100000000)
+        if lot["amount"] is not None:
+            self.amount_enabled.setChecked(True); self.amount.setValue(int(lot["amount"]))
+        self.active = QCheckBox("Активно"); self.active.setChecked(lot["active"])
+        self.min_sum = QDoubleSpinBox(); self.min_sum.setRange(0, 100000000); self.min_sum.setDecimals(2)
+        self.min_sum.setValue(float(lot["min_sum"] or 0))
+        form.addRow("Цена продавца", self.price)
+        form.addRow(self.amount_enabled, self.amount)
+        form.addRow("Минимальная сумма", self.min_sum)
+        form.addRow(self.active)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); form.addRow(buttons)
+
+    def payload(self):
+        return {
+            "lot_id": self.lot["lot_id"], "subcategory_id": self.lot["subcategory_id"],
+            "price": self.price.value(), "amount_enabled": self.amount_enabled.isChecked(),
+            "amount": self.amount.value(), "active": self.active.isChecked(),
+            "min_sum": self.min_sum.value()
+        }
+
+
 class DynamicFieldPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -631,6 +703,14 @@ class PublishTab(QWidget):
         self.quantity_enabled.setChecked(True)
         self.quantity = QSpinBox(); self.quantity.setRange(0, 100000000); self.quantity.setValue(1)
         self.auto_delivery = QCheckBox("Автоматическая выдача FunPay")
+        self.secrets = QTextEdit()
+        self.secrets.setPlaceholderText("Один код / ключ / секрет на каждой строке")
+        self.secrets.setMaximumHeight(100)
+        self.secrets_box = QGroupBox("Данные для автоматической выдачи")
+        secrets_layout = QVBoxLayout(self.secrets_box)
+        secrets_layout.addWidget(self.secrets)
+        self.secrets_box.setVisible(False)
+        self.auto_delivery.toggled.connect(self.secrets_box.setVisible)
         self.active = QCheckBox("Активный лот"); self.active.setChecked(True)
         row.addWidget(QLabel("Цена за 1 шт."))
         row.addWidget(self.price)
@@ -641,6 +721,7 @@ class PublishTab(QWidget):
         row2.addWidget(self.auto_delivery)
         row2.addWidget(self.active)
         root.addLayout(row2)
+        root.addWidget(self.secrets_box)
 
         images_row = QHBoxLayout()
         self.images_label = QLabel("Изображения не выбраны")
@@ -699,11 +780,15 @@ class PublishTab(QWidget):
             self.currency_hint.setText("Сначала выбери подкатегорию.")
             return
         if sub["type"] == "currency":
-            self.currency_hint.setText("Категория валюты/чипсов: используются специальные поля FunPay. Здесь задаются цена и количество.")
+            self.currency_hint.setText("Категория валюты/чипсов: используются специальные поля FunPay. Автоматическая выдача для этого типа формы отключена.")
             self.dynamic_box.setVisible(False)
+            self.auto_delivery.setVisible(False)
+            self.secrets_box.setVisible(False)
         else:
             self.currency_hint.setText("Поля ниже получены из формы выбранной категории FunPay.")
             self.dynamic_box.setVisible(True)
+            self.auto_delivery.setVisible(True)
+            self.secrets_box.setVisible(self.auto_delivery.isChecked())
             self.owner.start_api("new_lot_form", {"subcategory_id": sub["id"]})
 
     def set_dynamic_form(self, data):
@@ -759,7 +844,8 @@ class PublishTab(QWidget):
                 "subcategory_id": int(sub["id"]), "type": sub["type"],
                 "price": self.price.value(), "amount_enabled": self.quantity_enabled.isChecked(),
                 "amount": self.quantity.value(), "active": self.active.isChecked(),
-                "auto_delivery": self.auto_delivery.isChecked(), "images": list(self.image_paths)
+                "auto_delivery": self.auto_delivery.isChecked(), "images": list(self.image_paths),
+                "secrets": [line.strip() for line in self.secrets.toPlainText().splitlines() if line.strip()]
             }
             if sub["type"] == "common":
                 payload.update({
@@ -775,6 +861,8 @@ class PublishTab(QWidget):
                     raise ValueError("Заполни краткое и подробное описание на русском и английском.")
             if payload["price"] <= 0:
                 raise ValueError("Цена должна быть больше нуля.")
+            if payload["auto_delivery"] and not payload["secrets"]:
+                raise ValueError("Добавь хотя бы один код для автоматической выдачи.")
             self.owner.start_api("create_lot", payload)
         except Exception as exc:
             QMessageBox.warning(self, "Проверь данные", str(exc))
@@ -833,12 +921,8 @@ class AutomationThread(QThread):
                                 self.message_sent.emit("Ответ отправлен: " + str(msg.chat_name or msg.chat_id))
                         elif NewOrderEvent and isinstance(event, NewOrderEvent) and self.after_purchase:
                             order = event.order
-                            if self.fixed_text.strip():
-                                reply = self._format(self.fixed_text, {
-                                    "buyer": order.buyer_username or "",
-                                    "product": order.description or "",
-                                    "order_id": order.id
-                                })
+                            reply = self._make_order_reply(order)
+                            if reply:
                                 account.send_message(order.chat_id, reply,
                                     chat_name=order.buyer_username, interlocutor_id=order.buyer_id)
                                 self.message_sent.emit("Отправлено сообщение после заказа #" + str(order.id))
@@ -903,6 +987,64 @@ class AutomationThread(QThread):
                 self.error.emit(f"Плагин {plugin.get('name', plugin['id'])}: {exc}")
         return None
 
+    def _make_order_reply(self, order):
+        context = {
+            "buyer": order.buyer_username or "",
+            "product": order.description or "",
+            "order_id": order.id
+        }
+        if self.mode == "fixed":
+            return self._format(self.fixed_text, context) if self.fixed_text.strip() else None
+        if self.mode == "ai":
+            return self._ai_order_reply(order)
+        for plugin in self.plugins:
+            if not plugin.get("enabled"):
+                continue
+            try:
+                if plugin["type"] == "json":
+                    for rule in plugin.get("order_rules", []):
+                        pattern = str(rule.get("pattern", ""))
+                        haystack = (order.description or "").casefold()
+                        needle = pattern.casefold()
+                        matched = (haystack == needle if rule.get("match") == "equals" else
+                                   haystack.startswith(needle) if rule.get("match") == "starts_with" else
+                                   needle in haystack)
+                        if matched:
+                            return self._format(str(rule.get("reply", "")), context)
+                elif plugin["type"] == "python":
+                    entry = Path(plugin["path"])
+                    spec = importlib.util.spec_from_file_location("kemtiz_plugin_" + plugin["id"], entry)
+                    if not spec or not spec.loader:
+                        continue
+                    module = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(module)
+                    callback = getattr(module, "on_order", None)
+                    if callable(callback):
+                        result = callback(order, context)
+                        if result:
+                            return str(result)
+            except Exception as exc:
+                self.error.emit(f"Плагин {plugin.get('name', plugin['id'])}: {exc}")
+        return None
+
+    def _ai_order_reply(self, order):
+        key = keyring.get_password(AI_KEYRING_SERVICE, "api_key") or ""
+        if not key:
+            return None
+        endpoint = self.ai_config.get("endpoint", "https://api.openai.com/v1").rstrip("/")
+        model = self.ai_config.get("model", "gpt-4o-mini")
+        system_text = self.ai_config.get("system", "Ты помощник продавца цифровых товаров. Не проси пароли и платёжные данные; не выдумывай факт выдачи.")
+        response = requests.post(endpoint + "/chat/completions",
+            headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+            json={"model": model, "messages": [
+                {"role": "system", "content": system_text},
+                {"role": "user", "content": "Новый оплаченный заказ #" + str(order.id) +
+                 " от " + str(order.buyer_username) + ". Товар: " + str(order.description) +
+                 ". Составь краткое сообщение покупателю о дальнейших действиях, не утверждая, что товар уже выдан."}
+            ], "temperature": 0.3}, timeout=35)
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"]["content"].strip()
+
     def _ai_reply(self, message):
         key = keyring.get_password(AI_KEYRING_SERVICE, "api_key") or ""
         if not key:
@@ -929,6 +1071,7 @@ class MainWindow(QMainWindow):
         self.user_agent = self.settings.value("user_agent", DEFAULT_UA)
         self.current_account_key = get_setting("active_account", "")
         self.worker = None
+        self.api_queue = []
         self.automation_worker = None
         self.lots_data = []
         self.finance_balance = {}
@@ -1139,17 +1282,23 @@ class MainWindow(QMainWindow):
             self.setStyleSheet("")
 
     def start_api(self, action, payload=None, token_override=None, account_key=None):
-        if self.worker and self.worker.isRunning():
-            if action == "calc":
-                return
-            QMessageBox.information(self, "Запрос выполняется", "Дождись завершения предыдущего запроса.")
-            return
         key = account_key if account_key is not None else self.current_account_key
         if action not in ("ai_generate", "connect") and not key:
             QMessageBox.warning(self, "Нет аккаунта", "Сначала подключи и выбери аккаунт FunPay.")
             self.tabs.setCurrentIndex(1)
             return
-        self.worker = ApiWorker(action, key, payload, token_override, self.user_agent)
+        request = (action, dict(payload or {}), token_override, key, self.user_agent)
+        if self.worker and self.worker.isRunning():
+            if action in ("calc", "new_lot_form"):
+                self.api_queue = [item for item in self.api_queue if item[0] != action]
+            self.api_queue.append(request)
+            self.statusBar().showMessage("Запрос добавлен в очередь: " + action)
+            return
+        self._launch_api(request)
+
+    def _launch_api(self, request):
+        action, payload, token_override, key, user_agent = request
+        self.worker = ApiWorker(action, key, payload, token_override, user_agent)
         self.worker.done.connect(self.on_api_done)
         self.worker.failed.connect(self.on_api_failed)
         self.worker.finished.connect(self._worker_finished)
@@ -1158,6 +1307,8 @@ class MainWindow(QMainWindow):
 
     def _worker_finished(self):
         self.worker = None
+        if self.api_queue:
+            self._launch_api(self.api_queue.pop(0))
 
     def on_api_done(self, action, data):
         self.statusBar().showMessage("Готово: " + action, 5000)
@@ -1197,6 +1348,13 @@ class MainWindow(QMainWindow):
         elif action == "create_lot":
             QMessageBox.information(self, "Отправлено", "FunPay принял ответ на сохранение. Обновляю список лотов.")
             self.load_lots()
+        elif action == "chip_data":
+            dlg = ChipEditDialog(data)
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                self.start_api("edit_chip", dlg.payload())
+        elif action == "edit_chip":
+            QMessageBox.information(self, "Готово", f"Валютное предложение {data['lot_id']} обновлено.")
+            self.load_lots()
         elif action == "lot_data":
             dlg = LotEditDialog(data)
             if dlg.exec() == QDialog.DialogCode.Accepted:
@@ -1205,7 +1363,8 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Готово", f"Лот #{data['lot_id']} обновлён.")
             self.load_lots()
         elif action == "delete_lot":
-            QMessageBox.information(self, "Готово", f"Лот #{data['lot_id']} удалён.")
+            message = "Валютное предложение снято с публикации." if data.get("deactivated") else f"Лот #{data['lot_id']} удалён."
+            QMessageBox.information(self, "Готово", message)
             self.load_lots()
         elif action == "finances":
             key = self.current_account_key
@@ -1272,6 +1431,7 @@ class MainWindow(QMainWindow):
             return
         self._pending_token = token
         self._pending_ua = dlg.ua.text().strip() or DEFAULT_UA
+        self.user_agent = self._pending_ua
         self.start_api("connect", {}, token_override=token, account_key=None)
 
     def verify_selected_account(self):
@@ -1321,20 +1481,20 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Выбери лот", "Сначала выбери лот.")
             return
         if lot["type"] == "currency":
-            QMessageBox.information(self, "Лот валюты", "Этот тип предложения редактируется через специальную форму FunPay. Открой лот в браузере.")
-            QDesktopServices.openUrl(QUrl(lot["url"]))
-            return
-        self.start_api("lot_data", {"lot_id": lot["id"]})
+            self.start_api("chip_data", {"lot_id": lot["id"], "subcategory_id": lot["subcategory_id"]})
+        else:
+            self.start_api("lot_data", {"lot_id": lot["id"]})
 
     def delete_selected_lot(self):
         lot = self.selected_lot()
         if not lot:
             QMessageBox.information(self, "Выбери лот", "Сначала выбери лот.")
             return
+        action_text = "снять с публикации" if lot["type"] == "currency" else "удалить"
         answer = QMessageBox.question(self, "Удалить лот",
-            f"Удалить лот «{lot['title']}» с FunPay? Это действие нельзя отменить.")
+            f"{action_text.capitalize()} лот «{lot['title']}» на FunPay?")
         if answer == QMessageBox.StandardButton.Yes:
-            self.start_api("delete_lot", {"lot_id": lot["id"]})
+            self.start_api("delete_lot", {"lot_id": lot["id"], "type": lot["type"]})
 
     def open_selected_lot(self, *_):
         lot = self.selected_lot()
@@ -1411,6 +1571,8 @@ class MainWindow(QMainWindow):
         for row in rows:
             try:
                 stamp = datetime.fromisoformat(row["sale_date"])
+                if stamp.tzinfo is not None:
+                    stamp = stamp.astimezone().replace(tzinfo=None)
             except Exception:
                 stamp = now
             if stamp < start:
@@ -1507,7 +1669,7 @@ class MainWindow(QMainWindow):
                 with zipfile.ZipFile(source) as archive:
                     for member in archive.infolist():
                         dest = (target / member.filename).resolve()
-                        if PLUGIN_DIR.resolve() not in dest.parents and dest != PLUGIN_DIR.resolve():
+                        if target.resolve() not in dest.parents and dest != target.resolve():
                             raise ValueError("Архив содержит недопустимый путь.")
                     archive.extractall(target)
                 manifests = list(target.rglob("plugin.json"))
