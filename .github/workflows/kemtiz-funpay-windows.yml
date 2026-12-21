@@ -65,7 +65,7 @@ jobs:
         working-directory: KEMTIZ_FunPay
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name KEMTIZ_FunPay --icon icon.ico --add-data "icon.png;." --collect-all PySide6.QtWebEngineCore --collect-all PySide6.QtWebEngineWidgets --collect-all keyring --collect-submodules FunPayAPI main.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name KEMTIZ_FunPay --icon icon.ico --add-data "icon.png;." --collect-all keyring --collect-submodules FunPayAPI main.py
 
       - name: Verify executable
         shell: pwsh
