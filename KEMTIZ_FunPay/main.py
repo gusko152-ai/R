@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import os
+import sys
+import faulthandler
 import re
 import shutil
 import sqlite3
@@ -49,6 +52,30 @@ except Exception as import_error:
 APP_NAME = "KEMTIZ FunPay"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "KEMTIZ_FunPay"
 APP_DIR.mkdir(parents=True, exist_ok=True)
+LOG_PATH = APP_DIR / "app.log"
+CRASH_PATH = APP_DIR / "crash.log"
+logging.basicConfig(
+    filename=LOG_PATH, level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    encoding="utf-8"
+)
+_CRASH_FILE = open(CRASH_PATH, "a", encoding="utf-8", buffering=1)
+try:
+    faulthandler.enable(file=_CRASH_FILE, all_threads=True)
+except Exception:
+    pass
+
+
+def _handle_uncaught_exception(exc_type, exc_value, exc_tb):
+    logging.critical("Unhandled exception", exc_info=(exc_type, exc_value, exc_tb))
+    try:
+        _CRASH_FILE.write("".join(traceback.format_exception(exc_type, exc_value, exc_tb)))
+    except Exception:
+        pass
+
+
+sys.excepthook = _handle_uncaught_exception
+
 DB_PATH = APP_DIR / "kemtiz.db"
 PLUGIN_DIR = APP_DIR / "plugins"
 PLUGIN_DIR.mkdir(parents=True, exist_ok=True)
@@ -1229,12 +1256,10 @@ class MainWindow(QMainWindow):
         for btn in (add, verify, activate, remove, browser):
             bar.addWidget(btn)
         root.addLayout(bar)
-        self.accounts_table = QTableWidget(0, 4)
-        self.accounts_table.setHorizontalHeaderLabels(["Никнейм", "ID FunPay", "Валюта", "Состояние"])
-        self.accounts_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.accounts_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.accounts_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        root.addWidget(self.accounts_table)
+        self.accounts_list = QListWidget()
+        self.accounts_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.accounts_list.setUniformItemSizes(True)
+        root.addWidget(self.accounts_list)
         root.addWidget(QLabel("Можно подключить несколько аккаунтов. golden_key хранится отдельно в Windows Credential Manager и не записывается в SQLite."))
         return w
 
@@ -1470,18 +1495,31 @@ class MainWindow(QMainWindow):
     def load_accounts(self):
         rows = account_rows()
         self._loading_accounts = True
-        self.account_selector.clear()
-        self.accounts_table.setRowCount(len(rows))
-        for i, row in enumerate(rows):
-            active = "Активен" if row["account_key"] == self.current_account_key else "Подключён"
-            self.account_selector.addItem(row["username"] + " (ID " + row["fp_id"] + ")", row["account_key"])
-            for j, value in enumerate([row["username"], row["fp_id"], row["currency"], active]):
-                self.accounts_table.setItem(i, j, QTableWidgetItem(str(value)))
-            self.accounts_table.item(i, 0).setData(Qt.ItemDataRole.UserRole, row["account_key"])
-        idx = self.account_selector.findData(self.current_account_key)
-        if idx >= 0:
-            self.account_selector.setCurrentIndex(idx)
-        self._loading_accounts = False
+        self.account_selector.blockSignals(True)
+        try:
+            self.account_selector.clear()
+            self.accounts_list.clear()
+            for row in rows:
+                key = str(row["account_key"])
+                is_active = key == str(self.current_account_key)
+                label = (
+                    f"{row['username']}  |  ID: {row['fp_id']}  |  "
+                    f"{row['currency']}  |  {'Активен' if is_active else 'Подключён'}"
+                )
+                item = QListWidgetItem(label)
+                item.setData(Qt.ItemDataRole.UserRole, key)
+                self.accounts_list.addItem(item)
+                self.account_selector.addItem(
+                    f"{row['username']} (ID {row['fp_id']})", key
+                )
+            idx = self.account_selector.findData(self.current_account_key)
+            if idx >= 0:
+                self.account_selector.setCurrentIndex(idx)
+            else:
+                self.account_selector.setCurrentIndex(-1)
+        finally:
+            self.account_selector.blockSignals(False)
+            self._loading_accounts = False
 
     def account_selected(self, index):
         if self._loading_accounts or index < 0:
@@ -1495,11 +1533,11 @@ class MainWindow(QMainWindow):
         self.load_lots()
 
     def selected_account_key(self):
-        row = self.accounts_table.currentRow()
-        if row < 0:
+        item = self.accounts_list.currentItem()
+        if item is None:
             return self.current_account_key
-        item = self.accounts_table.item(row, 0)
-        return item.data(Qt.ItemDataRole.UserRole) if item else self.current_account_key
+        key = item.data(Qt.ItemDataRole.UserRole)
+        return str(key) if key else self.current_account_key
 
     def add_account(self):
         dlg = AddAccountDialog(self)
@@ -1873,12 +1911,15 @@ class MainWindow(QMainWindow):
         if self.automation_worker and self.automation_worker.isRunning():
             self.automation_worker.stop()
             self.automation_worker.wait(5000)
+        if self.worker and self.worker.isRunning():
+            self.worker.wait(3000)
         event.accept()
 
 
 def main():
     db_connect().close()
     app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(True)
     app.setApplicationName(APP_NAME)
     base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     icon_path = base_dir / "icon.png"
