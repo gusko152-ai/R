@@ -30,3 +30,10 @@ def on_message(message, context):
 def on_order(order, context):
     # Return a message to send after a new order, or None to do nothing.
     return None
+
+
+def generate_listing(facts):
+    # Optional: return all four RU/EN fields to replace the external AI provider.
+    # Required keys: short_ru, description_ru, short_en, description_en.
+    # Return None to use the AI provider configured in KEMTIZ settings.
+    return None
